@@ -1,0 +1,103 @@
+import http from 'node:http';
+import { randomBytes, createHash } from 'node:crypto';
+
+const CLIENT_ID = process.env.DERIV_CLIENT_ID || '';
+const BASE = (process.env.PUBLIC_BASE_URL || 'http://localhost:3000').replace(/\/$/, '');
+const PORT = Number(process.env.PORT || 3000);
+const REDIRECT = BASE + '/callback';
+const pending = new Map();
+const sessions = new Map();
+const random = () => randomBytes(32).toString('base64url');
+const digest = value => createHash('sha256').update(value).digest('base64url');
+const secure = BASE.startsWith('https:');
+function cookie(value, erase=false) {
+  return 'pudosky_demo_sid=' + (erase ? '' : value) + '; Path=/; HttpOnly; SameSite=Lax; ' +
+    (secure ? 'Secure; ' : '') + 'Max-Age=' + (erase ? '0' : '3600');
+}
+function headers(res) {
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Content-Security-Policy',"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
+}
+function html(res, status, body) {
+  headers(res);
+  res.writeHead(status, {'Content-Type':'text/html; charset=utf-8'});
+  res.end('<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>PUDOSKY DEMO</title><style>body{font:17px system-ui;background:#101827;color:#fff;max-width:600px;margin:40px auto;padding:22px}a,button{color:#8ee7cc}button{color:#111;padding:12px}p{line-height:1.6}</style><h1>PUDOSKY TRADING · DEMO</h1>' + body + '<p>Sin compras, ventas ni transferencias. No es un bot de operaciones en esta etapa.</p></html>');
+}
+function redirect(res, to, setCookie) {
+  headers(res);
+  if (setCookie) res.setHeader('Set-Cookie',setCookie);
+  res.writeHead(303,{Location:to}); res.end();
+}
+function getSid(req) {
+  const match = (req.headers.cookie || '').match(/(?:^|;\s*)pudosky_demo_sid=([^;]+)/);
+  return match ? match[1] : '';
+}
+function demoAccounts(json) {
+  const list = Array.isArray(json?.data) ? json.data : Array.isArray(json?.data?.accounts) ? json.data.accounts : [];
+  return list.filter(a => ['demo','virtual','practice'].includes(String(a.account_type ?? a.type ?? '').toLowerCase()) || a.is_demo === true || a.is_virtual === true)
+    .map(a=>({type:String(a.account_type ?? a.type ?? 'demo'),currency:String(a.currency ?? ''),id:String(a.id ?? a.account_id ?? '').slice(0,64)}));
+}
+async function listDemo(token) {
+  const resp = await fetch('https://api.derivws.com/trading/v1/options/accounts', {
+    headers:{Authorization:'Bearer '+token,Accept:'application/json'}, signal:AbortSignal.timeout(15000)
+  });
+  if (!resp.ok) throw Error('Consulta de cuentas falló: HTTP '+resp.status);
+  return demoAccounts(await resp.json());
+}
+function clean() {
+  for (const [k,v] of pending) if (v.exp < Date.now()) pending.delete(k);
+  for (const [k,v] of sessions) if (v.exp < Date.now()) sessions.delete(k);
+}
+const server = http.createServer(async (req,res)=>{
+  clean();
+  const url = new URL(req.url || '/',BASE);
+  try {
+    if (req.method === 'GET' && url.pathname === '/health') {
+      headers(res);res.writeHead(200,{'Content-Type':'application/json'});
+      return res.end(JSON.stringify({ok:true,mode:'DEMO-identification-only',orders_enabled:false}));
+    }
+    if (req.method === 'GET' && url.pathname === '/') {
+      const s=sessions.get(getSid(req));
+      if (!s) return html(res,200,'<p>Este servidor permite identificar cuentas DEMO de Deriv. Para consultar cuentas, Deriv requiere el permiso trade, aunque aquí no existen órdenes.</p><p><a href="/login">Conectar cuenta de prueba</a></p>');
+      const items=s.accounts.map(a=>'<li>'+a.type.replace(/[^a-z0-9]/gi,'')+' · '+a.currency.replace(/[^a-z0-9]/gi,'')+' · ID '+a.id.replace(/[^a-z0-9-]/gi,'')+'</li>').join('');
+      return html(res,200,'<p>Autenticación realizada. Cuentas DEMO identificadas: '+s.accounts.length+'.</p><ul>'+items+'</ul><p>No se muestra ninguna cuenta real, ni el saldo. Si no hay cuentas DEMO, no se habilita ninguna acción.</p><form method="post" action="/logout"><button>Desconectar</button></form>');
+    }
+    if (req.method === 'GET' && url.pathname === '/login') {
+      if (!CLIENT_ID || !secure) return html(res,503,'<p>Falta configurar DERIV_CLIENT_ID o una URL pública HTTPS.</p>');
+      const sid=random(),state=random(),verifier=random()+random();
+      pending.set(state,{sid,verifier,exp:Date.now()+600000});
+      const q = new URLSearchParams({response_type:'code',client_id:CLIENT_ID,redirect_uri:REDIRECT,scope:'trade',state,code_challenge:digest(verifier),code_challenge_method:'S256'});
+      return redirect(res,'https://auth.deriv.com/oauth2/auth?'+q,cookie(sid));
+    }
+    if (req.method === 'GET' && url.pathname === '/callback') {
+      const state=url.searchParams.get('state');
+      const p=state ? pending.get(state) : null;
+      if(state) pending.delete(state);
+      if (url.searchParams.has('error')) return html(res,400,'<p>Deriv rechazó o canceló la autorización.</p>');
+      if (!p || p.exp<Date.now() || p.sid!==getSid(req) || !url.searchParams.get('code'))
+        return html(res,400,'<p>Retorno no válido o vencido. Reintenta desde el inicio.</p>');
+      const body = new URLSearchParams({grant_type:'authorization_code',client_id:CLIENT_ID,code:url.searchParams.get('code'),code_verifier:p.verifier,redirect_uri:REDIRECT});
+      const r=await fetch('https://auth.deriv.com/oauth2/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body,signal:AbortSignal.timeout(15000)});
+      if(!r.ok) return html(res,502,'<p>Deriv no aceptó el intercambio de autorización. HTTP '+r.status+'.</p>');
+      const obj=await r.json();
+      if(typeof obj.access_token!=='string' || !Number.isFinite(Number(obj.expires_in)) || Number(obj.expires_in)<=0)
+        return html(res,502,'<p>La respuesta de Deriv no fue válida.</p>');
+      const accounts=await listDemo(obj.access_token);
+      sessions.set(p.sid,{accounts,exp:Date.now()+Math.min(Number(obj.expires_in)*1000,3600000)});
+      return redirect(res,'/',cookie(p.sid));
+    }
+    if (req.method === 'POST' && url.pathname === '/logout') {
+      sessions.delete(getSid(req));return redirect(res,'/',cookie('',true));
+    }
+    return html(res,404,'<p>Ruta no encontrada.</p>');
+  } catch (err) {
+    console.error('Error no sensible:',err.message);
+    return html(res,502,'<p>Problema al verificar la conexión; no se han enviado órdenes.</p>');
+  }
+});
+if (process.argv[1] && import.meta.url === new URL('file://' + process.argv[1]).href) {
+  server.listen(PORT,'0.0.0.0',()=>console.log('PUDOSKY DEMO servidor listo en puerto '+PORT));
+}
+export { server, demoAccounts };
