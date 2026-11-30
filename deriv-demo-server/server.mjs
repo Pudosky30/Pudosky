@@ -18,7 +18,7 @@ function headers(res) {
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('Content-Security-Policy',"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
+  res.setHeader('Content-Security-Policy',"default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; connect-src wss://api.derivws.com; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
 }
 function html(res, status, body) {
   headers(res);
@@ -54,15 +54,33 @@ const server = http.createServer(async (req,res)=>{
   clean();
   const url = new URL(req.url || '/',BASE);
   try {
+    if (req.method === 'GET' && url.pathname === '/market-client.js') {
+      headers(res);
+      res.writeHead(200, {'Content-Type':'text/javascript; charset=utf-8'});
+      const {readFile} = await import('node:fs/promises');
+      return res.end(await readFile(new URL('./market-client.js',import.meta.url),'utf8'));
+    }
+    if (req.method === 'GET' && url.pathname === '/mercados') {
+      return html(res,200,`<p><a href="/">Volver a cuenta DEMO</a></p><h2>Observador de cotizaciones en tiempo real</h2>
+      <p>Datos públicos. La señal solo compara medias de 10 y 30 ticks. No es una recomendación, ni registra operaciones reales o simuladas con ganancias/pérdidas.</p>
+      <label>Activo: <select id="market-symbol"><option value="1HZ100V">Volatility 100 (1s)</option><option value="R_100">Volatility 100</option></select></label>
+      <p><button id="market-start">Iniciar observación</button> <button id="market-stop">Detener</button></p>
+      <p id="market-status" role="status">Desconectado</p>
+      <p>Último precio: <strong id="market-price">—</strong></p>
+      <p>Cotizaciones: <strong id="market-count">0</strong></p>
+      <p>Señal indicativa: <strong id="market-signal">Sin señal</strong></p>
+      <h3>Historial de señales de esta sesión</h3><ul id="market-log"></ul>
+      <script src="/market-client.js" defer></script>`);
+    }
     if (req.method === 'GET' && url.pathname === '/health') {
       headers(res);res.writeHead(200,{'Content-Type':'application/json'});
       return res.end(JSON.stringify({ok:true,mode:'DEMO-identification-only',orders_enabled:false}));
     }
     if (req.method === 'GET' && url.pathname === '/') {
       const s=sessions.get(getSid(req));
-      if (!s) return html(res,200,'<p>Este servidor permite identificar cuentas DEMO de Deriv. Para consultar cuentas, Deriv requiere el permiso trade, aunque aquí no existen órdenes.</p><p><a href="/login">Conectar cuenta de prueba</a></p>');
+      if (!s) return html(res,200,'<p>Este servidor permite identificar cuentas DEMO de Deriv. Para consultar cuentas, Deriv requiere el permiso trade, aunque aquí no existen órdenes.</p><p><a href="/login">Conectar cuenta de prueba</a></p><p><a href="/mercados">Ver cotizaciones públicas (sin órdenes)</a></p>');
       const items=s.accounts.map(a=>'<li>'+a.type.replace(/[^a-z0-9]/gi,'')+' · '+a.currency.replace(/[^a-z0-9]/gi,'')+' · ID '+a.id.replace(/[^a-z0-9-]/gi,'')+'</li>').join('');
-      return html(res,200,'<p>Autenticación realizada. Cuentas DEMO identificadas: '+s.accounts.length+'.</p><ul>'+items+'</ul><p>No se muestra ninguna cuenta real, ni el saldo. Si no hay cuentas DEMO, no se habilita ninguna acción.</p><form method="post" action="/logout"><button>Desconectar</button></form>');
+      return html(res,200,'<p>Autenticación realizada. Cuentas DEMO identificadas: '+s.accounts.length+'.</p><ul>'+items+'</ul><p>No se muestra ninguna cuenta real, ni el saldo. Si no hay cuentas DEMO, no se habilita ninguna acción.</p><p><a href="/mercados">Ver cotizaciones públicas (sin órdenes)</a></p><form method="post" action="/logout"><button>Desconectar</button></form>');
     }
     if (req.method === 'GET' && url.pathname === '/login') {
       if (!CLIENT_ID || !secure) return html(res,503,'<p>Falta configurar DERIV_CLIENT_ID o una URL pública HTTPS.</p>');
