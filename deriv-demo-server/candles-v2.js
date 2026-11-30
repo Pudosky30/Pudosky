@@ -126,9 +126,15 @@
         if(d.error){status('Error Deriv: '+String(d.error.message||'consulta rechazada'));stop();return;}
         if(d.msg_type==='active_symbols'){
           const symbols=Array.isArray(d.active_symbols)?d.active_symbols:[];
-          const supported=symbols.some(item=>item.symbol===asset && item.exchange_is_open!==0);
-          if(!supported){
-            status('Mercado no disponible o cerrado según Deriv: '+asset+'. Selecciona otro.');
+          // The current Deriv API uses underlying_symbol, not symbol.
+          const market=symbols.find(item=>item.underlying_symbol===asset || item.symbol===asset);
+          if(!market){
+            status('Deriv no incluyó '+asset+' en la lista de mercados disponibles para esta conexión. Prueba otro instrumento.');
+            const old=ws;ws=null;old.close();$('v2-symbol').disabled=false;$('v2-start').disabled=false;
+            return;
+          }
+          if(Number(market.exchange_is_open)===0 || Number(market.is_trading_suspended)===1){
+            status('El mercado '+asset+' aparece cerrado o suspendido en Deriv. Intenta de nuevo cuando esté abierto.');
             const old=ws;ws=null;old.close();$('v2-symbol').disabled=false;$('v2-start').disabled=false;
             return;
           }
