@@ -23,7 +23,7 @@ function headers(res) {
 function html(res, status, body) {
   headers(res);
   res.writeHead(status, {'Content-Type':'text/html; charset=utf-8'});
-  res.end('<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>PUDOSKY DEMO</title><style>body{font:17px system-ui;background:#101827;color:#fff;max-width:600px;margin:40px auto;padding:22px}a,button{color:#8ee7cc}button{color:#111;padding:12px}p{line-height:1.6}</style><h1>PUDOSKY TRADING · DEMO</h1>' + body + '<p>Sin compras, ventas ni transferencias. No es un bot de operaciones en esta etapa.</p></html>');
+  res.end('<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="deriv-site-verification" content="46881978a87155ad690a78e08786129d64e953449832271fdb02447f72c39b9c"></head><meta name="viewport" content="width=device-width, initial-scale=1"><title>PUDOSKY DEMO</title><style>body{font:17px system-ui;background:#101827;color:#fff;max-width:600px;margin:40px auto;padding:22px}a,button{color:#8ee7cc}button{color:#111;padding:12px}p{line-height:1.6}</style><h1>PUDOSKY TRADING · DEMO</h1>' + body + '<p>Sin compras, ventas ni transferencias. No es un bot de operaciones en esta etapa.</p></html>');
 }
 function redirect(res, to, setCookie) {
   headers(res);
