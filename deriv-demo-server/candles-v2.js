@@ -57,7 +57,7 @@
     const down=fast<slow && last.close<fast && bearish && (engulfDown||breakoutDown) && lower<=body*0.8 && quality;
     const direction=up?'ALCISTA':down?'BAJISTA':'ESPERAR';
     const notes='EMA9 '+precision(fast)+' / EMA21 '+precision(slow)+' · ATR14 '+precision(atr)+' · cuerpo '+(range?(100*body/range).toFixed(0):0)+'% · mechas '+precision(upper)+' / '+precision(lower)+' · '+(engulfUp||engulfDown?'envolvente':breakoutUp||breakoutDown?'ruptura':'sin patron validado');
-    return {state:direction,reason:quality?'Filtros '+(direction==='ESPERAR'?'no coinciden':'confirmados'):'Vela sin calidad suficiente',notes,last};
+    return {state:direction,ema9:fast,ema21:slow,atr14:atr,reason:quality?'Filtros '+(direction==='ESPERAR'?'no coinciden':'confirmados'):'Vela sin calidad suficiente',notes,last};
   }
   function stop(){
     if(ws){const x=ws;ws=null;x.close()}
@@ -112,18 +112,18 @@
         if(d.error){status('Error Deriv: '+String(d.error.message||'consulta rechazada'));stop();return;}
         if(d.msg_type==='tick')tick(d);
         else if(d.msg_type==='candles'){
-          const ts=lastTick??Math.floor(Date.now()/1000);
+          const ts=Math.floor(Date.now()/1000);
           const assessment=inspect(d.candles,ts);
           if(!bootstrapped){
             bootstrapped=true;
             lastRequestedMinute=Math.floor(ts/60);
-            $('v2-study').textContent='Historial cargado. V2 solo entra tras el próximo cierre de una vela nueva. '+assessment.notes??'';
+            $('v2-study').textContent='Historial cargado. V2 solo entra tras el próximo cierre de una vela nueva. '+(assessment.notes||'');
             return;
           }
           $('v2-study').textContent='Vela 1m: '+assessment.state+' · '+assessment.reason+' · '+(assessment.notes||'');
           if(assessment.state!=='ESPERAR' && !trade&&!pending && assessment.last && ts-assessment.last.epoch-60<=15){
             pending={direction:assessment.state,symbol:asset,candleEpoch:assessment.last.epoch,signalTime:ts,
-              ema9:0,ema21:0,atr14:0,pattern:assessment.notes};
+              ema9:assessment.ema9,ema21:assessment.ema21,atr14:assessment.atr14,pattern:assessment.notes};
             render();
           }
         }
