@@ -3,26 +3,39 @@
   'use strict';
   const $=id=>document.getElementById(id);
   const K='pudosky_v2_candles_paper_1', MAX=500;
+  // Reglas fijas, evaluadas solo con resultados terminados antes de cada nueva señal.
+  const MIN_GROUP=20, BLOCK_BELOW=0.45;
   let ws=null,asset='',lastTick=null,lastRequestedMinute=-1,lastEvaluatedCandle=-1,bootstrapped=false;
   let trades=[],pending=null,trade=null,tickNumber=0,previousCandle=null;
   const mean=a=>a.reduce((x,y)=>x+y,0)/a.length;
   const number=x=>Number(x);
   const status=text=>{$('v2-status').textContent=text};
   const precision=x=>Number(x).toFixed(3);
+  const groupKey=t=>t.symbol+'|'+t.direction+'|'+(t.patternType||'OTRO');
+  function historyDecision(candidate){
+    const group=trades.filter(t=>groupKey(t)===groupKey(candidate) && (t.result==='ACIERTO'||t.result==='FALLO'));
+    const wins=group.filter(t=>t.result==='ACIERTO').length;
+    const ratio=group.length?wins/group.length:0;
+    return {allowed:group.length<MIN_GROUP||ratio>=BLOCK_BELOW,count:group.length,rate:ratio};
+  }
   function restore() {
     try {const v=JSON.parse(localStorage.getItem(K)||'[]');trades=Array.isArray(v)?v.filter(x=>x&&Number.isFinite(x.entry)&&Number.isFinite(x.exit)).slice(-MAX):[];}catch{trades=[];}
     render();
   }
   function save(){try{localStorage.setItem(K,JSON.stringify(trades))}catch{status('Almacenamiento local no disponible; exporta el historial')}}
   function render(){
-    const wins=trades.filter(t=>t.result==='ACIERTO').length,losses=trades.filter(t=>t.result==='FALLO').length;
-    const ties=trades.filter(t=>t.result==='EMPATE').length;
-    $('v2-stats').textContent=trades.length+' cierres · '+wins+' aciertos · '+losses+' fallos · '+ties+' empates · tasa: '+(wins+losses?(100*wins/(wins+losses)).toFixed(1)+'%':'—');
-    $('v2-trade').textContent=trade?'Prueba abierta: '+trade.direction+' · '+(tickNumber-trade.tick)+'/5 ticks':pending?'Señal confirmada. Esperando próximo tick…':'Sin prueba abierta';
+    const accepted=trades.filter(t=>!t.blocked),blocked=trades.filter(t=>t.blocked);
+    const wins=accepted.filter(t=>t.result==='ACIERTO').length,losses=accepted.filter(t=>t.result==='FALLO').length;
+    const ties=accepted.filter(t=>t.result==='EMPATE').length;
+    $('v2-stats').textContent=accepted.length+' pruebas V2 · '+wins+' aciertos · '+losses+' fallos · '+ties+' empates · tasa: '+(wins+losses?(100*wins/(wins+losses)).toFixed(1)+'%':'—')+
+      ' · '+blocked.length+' señales omitidas y comprobadas en sombra';
+    const shadowWins=blocked.filter(t=>t.result==='ACIERTO').length,shadowLosses=blocked.filter(t=>t.result==='FALLO').length;
+    $('v2-learning').textContent='Filtro de errores: se revisan resultados previos de cada dirección y patrón. Con al menos '+MIN_GROUP+' resultados comparables, se omiten señales si su tasa anterior es menor al '+(100*BLOCK_BELOW).toFixed(0)+'%. Comprobaciones en sombra: '+shadowWins+' aciertos y '+shadowLosses+' fallos. Esto no demuestra rentabilidad.';
+    $('v2-trade').textContent=trade?(trade.blocked?'Señal omitida; validación en sombra: ':'Prueba simulada: ')+trade.direction+' · '+(tickNumber-trade.tick)+'/5 ticks':pending?'Señal pendiente de siguiente cotización…':'Sin prueba abierta';
     $('v2-trades').replaceChildren();
     for(const t of trades.slice(-20).reverse()){
       const li=document.createElement('li');
-      li.textContent=t.time+' · '+t.symbol+' · '+t.direction+' · entrada '+t.entry+' · salida '+t.exit+' · '+t.result+' · 5 ticks';
+      li.textContent=t.time+' · '+(t.blocked?'OMITIDA (sombra)':'V2')+' · '+t.symbol+' · '+t.direction+' · '+(t.patternType||'sin etiqueta')+' · entrada '+t.entry+' · salida '+t.exit+' · '+t.result+' · 5 ticks';
       $('v2-trades').appendChild(li);
     }
     $('v2-export').disabled=trades.length===0;
@@ -57,7 +70,8 @@
     const down=fast<slow && last.close<fast && bearish && (engulfDown||breakoutDown) && lower<=body*0.8 && quality;
     const direction=up?'ALCISTA':down?'BAJISTA':'ESPERAR';
     const notes='EMA9 '+precision(fast)+' / EMA21 '+precision(slow)+' · ATR14 '+precision(atr)+' · cuerpo '+(range?(100*body/range).toFixed(0):0)+'% · mechas '+precision(upper)+' / '+precision(lower)+' · '+(engulfUp||engulfDown?'envolvente':breakoutUp||breakoutDown?'ruptura':'sin patron validado');
-    return {state:direction,ema9:fast,ema21:slow,atr14:atr,reason:quality?'Filtros '+(direction==='ESPERAR'?'no coinciden':'confirmados'):'Vela sin calidad suficiente',notes,last};
+    const patternType=engulfUp||engulfDown?'ENVOLVENTE':breakoutUp||breakoutDown?'RUPTURA':'OTRO';
+    return {state:direction,patternType,ema9:fast,ema21:slow,atr14:atr,reason:quality?'Filtros '+(direction==='ESPERAR'?'no coinciden':'confirmados'):'Vela sin calidad suficiente',notes,last};
   }
   function stop(){
     if(ws){const x=ws;ws=null;x.close()}
@@ -71,7 +85,7 @@
     const movement=quote-trade.entry,correct=trade.direction==='ALCISTA'?movement>0:movement<0;
     const result=movement===0?'EMPATE':correct?'ACIERTO':'FALLO';
     trades.push({time:trade.time,symbol:trade.symbol,direction:trade.direction,entry:trade.entry,exit:quote,
-      result,candleEpoch:trade.candleEpoch,ema9:trade.ema9,ema21:trade.ema21,atr14:trade.atr14,pattern:trade.pattern});
+      result,blocked:!!trade.blocked,patternType:trade.patternType,candleEpoch:trade.candleEpoch,ema9:trade.ema9,ema21:trade.ema21,atr14:trade.atr14,pattern:trade.pattern});
     trades=trades.slice(-MAX);trade=null;save();render();
   }
   function tick(data){
@@ -122,8 +136,13 @@
           }
           $('v2-study').textContent='Vela 1m: '+assessment.state+' · '+assessment.reason+' · '+(assessment.notes||'');
           if(assessment.state!=='ESPERAR' && !trade&&!pending && assessment.last && ts-assessment.last.epoch-60<=15){
-            pending={direction:assessment.state,symbol:asset,candleEpoch:assessment.last.epoch,signalTime:ts,
+            const candidate={direction:assessment.state,symbol:asset,patternType:assessment.patternType};
+            const decision=historyDecision(candidate);
+            pending={...candidate,blocked:!decision.allowed,candleEpoch:assessment.last.epoch,signalTime:ts,
               ema9:assessment.ema9,ema21:assessment.ema21,atr14:assessment.atr14,pattern:assessment.notes};
+            $('v2-study').textContent+=' · Histórico comparable: '+decision.count+' pruebas'+
+              (decision.count>=MIN_GROUP?' · aciertos '+(decision.rate*100).toFixed(1)+'%':' · muestra insuficiente')+
+              (decision.allowed?' · señal V2 virtual':' · OMITIDA; evaluación en sombra');
             render();
           }
         }
@@ -135,7 +154,7 @@
   $('v2-stop').addEventListener('click',stop);
   $('v2-clear').addEventListener('click',()=>{if(confirm('¿Borrar solo el historial de V2 en este navegador?')){trades=[];save();render()}});
   $('v2-export').addEventListener('click',()=>{
-    const keys=['time','symbol','direction','entry','exit','result','candleEpoch','ema9','ema21','atr14','pattern'];
+    const keys=['time','symbol','direction','entry','exit','result','blocked','patternType','candleEpoch','ema9','ema21','atr14','pattern'];
     const lines=[keys.join(','),...trades.map(t=>keys.map(k=>JSON.stringify(String(t[k]??''))).join(','))];
     const u=URL.createObjectURL(new Blob(['\uFEFF'+lines.join('\r\n')],{type:'text/csv;charset=utf-8'}));
     const a=document.createElement('a');a.href=u;a.download='pudosky_v2_velas_simulaciones.csv';a.click();
