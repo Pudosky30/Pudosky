@@ -62,13 +62,18 @@ const server = http.createServer(async (req,res)=>{
     }
     if (req.method === 'GET' && url.pathname === '/mercados') {
       return html(res,200,`<p><a href="/">Volver a cuenta DEMO</a></p><h2>Observador de cotizaciones en tiempo real</h2>
-      <p>Datos públicos. La señal solo compara medias de 10 y 30 ticks. No es una recomendación, ni registra operaciones reales o simuladas con ganancias/pérdidas.</p>
+      <p>Datos públicos de Deriv. La señal compara medias de 10 y 30 ticks; la entrada virtual se toma en la siguiente cotización y la salida cinco ticks después. No son contratos de Deriv: no hay ejecución, pagos ni ganancias monetarias calculadas.</p>
       <label>Activo: <select id="market-symbol"><option value="1HZ100V">Volatility 100 (1s)</option><option value="R_100">Volatility 100</option></select></label>
       <p><button id="market-start">Iniciar observación</button> <button id="market-stop">Detener</button></p>
       <p id="market-status" role="status">Desconectado</p>
       <p>Último precio: <strong id="market-price">—</strong></p>
       <p>Cotizaciones: <strong id="market-count">0</strong></p>
       <p>Señal indicativa: <strong id="market-signal">Sin señal</strong></p>
+      <h3>Resultados de simulaciones (sin dinero)</h3>
+      <p id="sim-stats">Sin simulaciones.</p><p id="sim-pending">Sin pruebas abiertas</p>
+      <p><button id="sim-export">Exportar CSV</button> <button id="sim-clear">Borrar historial local</button></p>
+      <p>Solo se evalúa si la dirección fue correcta al quinto tick. Los empates se excluyen de la tasa. Una tasa de aciertos no implica rentabilidad; no se modelan contratos, payouts ni comisiones.</p>
+      <ol id="sim-history"></ol><p>El historial se guarda en este navegador (máximo 500 pruebas). Se pierde al limpiar datos del sitio.</p>
       <h3>Historial de señales de esta sesión</h3><ul id="market-log"></ul>
       <script src="/market-client.js" defer></script>`);
     }
