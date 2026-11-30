@@ -1,0 +1,57 @@
+
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport"
+        content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>PUDOSKY - Conexion Deriv</title>
+  <style>
+    body {
+      background: #101827;
+      color: white;
+      font-family: Arial, sans-serif;
+      text-align: center;
+      padding: 50px 20px;
+    }
+    h1 { color: #39d5a1; }
+    p { line-height: 1.6; }
+  </style>
+</head>
+<body>
+  <h1>PUDOSKY TRADING PRO</h1>
+  <h2>Conexion OAuth de Deriv</h2>
+  <p id="estado">Comprobando retorno...</p>
+  <p>Modo de operaciones reales deshabilitado.</p>
+
+  <script>
+    const params = new URLSearchParams(
+      window.location.search
+    );
+    const tieneCodigo = params.has("code");
+    const tieneError = params.has("error");
+
+    // Eliminar los parametros sensibles de la URL.
+    window.history.replaceState(
+      {},
+      "",
+      window.location.pathname
+    );
+
+    const estado = document.getElementById("estado");
+
+    if (tieneError) {
+      estado.textContent =
+        "Autorizacion cancelada o rechazada.";
+    } else if (tieneCodigo) {
+      estado.textContent =
+        "Retorno recibido. Conexion pendiente " +
+        "de validacion segura en el servidor.";
+    } else {
+      estado.textContent =
+        "Pagina preparada. Sin autorizacion activa.";
+    }
+  </script>
+</body>
+</html>
