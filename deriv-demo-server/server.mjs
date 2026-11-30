@@ -54,6 +54,28 @@ const server = http.createServer(async (req,res)=>{
   clean();
   const url = new URL(req.url || '/',BASE);
   try {
+    if (req.method === 'GET' && url.pathname === '/candles-v2.js') {
+      headers(res);
+      res.writeHead(200, {'Content-Type':'text/javascript; charset=utf-8'});
+      const {readFile} = await import('node:fs/promises');
+      return res.end(await readFile(new URL('./candles-v2.js',import.meta.url),'utf8'));
+    }
+    if (req.method === 'GET' && url.pathname === '/velas-v2') {
+      return html(res,200,`<p><a href="/mercados">Volver a estrategia V1</a></p>
+      <h2>PUDOSKY V2 · estudio de velas cerradas</h2>
+      <p>Estudia velas OHLC completas de 1 minuto, EMA 9/21, ATR14, mechas, cuerpo, envolventes y rupturas. No ejecuta contratos en Deriv. La V1 conserva su historial independiente.</p>
+      <label>Mercado: <select id="v2-symbol"><option value="1HZ100V">Volatility 100 (1s)</option><option value="R_100">Volatility 100</option></select></label>
+      <p><button id="v2-start">Iniciar V2</button> <button id="v2-stop">Detener</button></p>
+      <p id="v2-status" role="status">Desconectado.</p>
+      <p>Precio: <strong id="v2-price">—</strong> · Ticks: <strong id="v2-ticks">0</strong></p>
+      <p id="v2-study">Esperando datos de velas.</p>
+      <h3>Simulaciones V2 (5 ticks, sin dinero)</h3>
+      <p id="v2-stats">Sin pruebas</p><p id="v2-trade">Sin prueba abierta</p>
+      <p><button id="v2-export">Exportar historial CSV</button> <button id="v2-clear">Borrar historial V2</button></p>
+      <ol id="v2-trades"></ol>
+      <p>Solo se abre una prueba virtual por señal validada y confirmada en vela cerrada; una señal puede terminar en ESPERAR. Las pruebas abiertas se cancelan al interrumpir datos. Se guardan hasta 500 pruebas en el navegador. La tasa de aciertos no mide rentabilidad ni considera pagos.</p>
+      <script src="/candles-v2.js" defer></script>`);
+    }
     if (req.method === 'GET' && url.pathname === '/market-client.js') {
       headers(res);
       res.writeHead(200, {'Content-Type':'text/javascript; charset=utf-8'});
@@ -62,7 +84,7 @@ const server = http.createServer(async (req,res)=>{
     }
     if (req.method === 'GET' && url.pathname === '/mercados') {
       return html(res,200,`<p><a href="/">Volver a cuenta DEMO</a></p><h2>Observador de cotizaciones en tiempo real</h2>
-      <p>Datos públicos de Deriv. La señal compara medias de 10 y 30 ticks; la entrada virtual se toma en la siguiente cotización y la salida cinco ticks después. No son contratos de Deriv: no hay ejecución, pagos ni ganancias monetarias calculadas.</p>
+      <p><a href="/velas-v2">Abrir la estrategia V2: análisis de velas cerradas</a></p><p>Datos públicos de Deriv. La señal compara medias de 10 y 30 ticks; la entrada virtual se toma en la siguiente cotización y la salida cinco ticks después. No son contratos de Deriv: no hay ejecución, pagos ni ganancias monetarias calculadas.</p>
       <label>Activo: <select id="market-symbol"><option value="1HZ100V">Volatility 100 (1s)</option><option value="R_100">Volatility 100</option></select></label>
       <p><button id="market-start">Iniciar observación</button> <button id="market-stop">Detener</button></p>
       <p id="market-status" role="status">Desconectado</p>
@@ -83,7 +105,7 @@ const server = http.createServer(async (req,res)=>{
     }
     if (req.method === 'GET' && url.pathname === '/') {
       const s=sessions.get(getSid(req));
-      if (!s) return html(res,200,'<p>Este servidor permite identificar cuentas DEMO de Deriv. Para consultar cuentas, Deriv requiere el permiso trade, aunque aquí no existen órdenes.</p><p><a href="/login">Conectar cuenta de prueba</a></p><p><a href="/mercados">Ver cotizaciones públicas (sin órdenes)</a></p>');
+      if (!s) return html(res,200,'<p>Este servidor permite identificar cuentas DEMO de Deriv. Para consultar cuentas, Deriv requiere el permiso trade, aunque aquí no existen órdenes.</p><p><a href="/login">Conectar cuenta de prueba</a></p><p><a href="/mercados">Ver estrategia V1</a> · <a href="/velas-v2">Estudiar velas con V2</a></p>');
       const items=s.accounts.map(a=>'<li>'+a.type.replace(/[^a-z0-9]/gi,'')+' · '+a.currency.replace(/[^a-z0-9]/gi,'')+' · ID '+a.id.replace(/[^a-z0-9-]/gi,'')+'</li>').join('');
       return html(res,200,'<p>Autenticación realizada. Cuentas DEMO identificadas: '+s.accounts.length+'.</p><ul>'+items+'</ul><p>No se muestra ninguna cuenta real, ni el saldo. Si no hay cuentas DEMO, no se habilita ninguna acción.</p><p><a href="/mercados">Ver cotizaciones públicas (sin órdenes)</a></p><form method="post" action="/logout"><button>Desconectar</button></form>');
     }
