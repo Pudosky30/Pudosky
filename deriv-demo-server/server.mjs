@@ -71,9 +71,10 @@ const server = http.createServer(async (req,res)=>{
       <p id="v2-study">Esperando datos de velas.</p>
       <h3>Simulaciones V2 (5 ticks, sin dinero)</h3>
       <p id="v2-stats">Sin pruebas</p><p id="v2-trade">Sin prueba abierta</p>
+      <p id="v2-learning">Filtro de resultados anteriores: esperando datos.</p>
       <p><button id="v2-export">Exportar historial CSV</button> <button id="v2-clear">Borrar historial V2</button></p>
       <ol id="v2-trades"></ol>
-      <p>Solo se abre una prueba virtual por señal validada y confirmada en vela cerrada; una señal puede terminar en ESPERAR. Las pruebas abiertas se cancelan al interrumpir datos. Se guardan hasta 500 pruebas en el navegador. La tasa de aciertos no mide rentabilidad ni considera pagos.</p>
+      <p>V2 compara señales del mismo mercado, dirección y tipo de patrón contra resultados anteriores: con 20 pruebas de esa categoría y acierto inferior al 45%, omite la señal y sigue evaluándola en sombra sin ordenar contratos. Esta regla es experimental y no garantiza más aciertos. Solo se evalúa una prueba virtual por señal validada en vela cerrada; una señal puede terminar en ESPERAR. Las pruebas abiertas se cancelan al interrumpir datos. Se guardan hasta 500 pruebas en el navegador. La tasa de aciertos no mide rentabilidad ni considera pagos.</p>
       <script src="/candles-v2.js" defer></script>`);
     }
     if (req.method === 'GET' && url.pathname === '/market-client.js') {
