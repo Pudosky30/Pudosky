@@ -64,9 +64,10 @@ const server = http.createServer(async (req,res)=>{
       return html(res,200,`<p><a href="/mercados">Volver a estrategia V1</a></p>
       <h2>PUDOSKY V2 · estudio de velas cerradas</h2>
       <p>Estudia velas OHLC completas de 1 minuto, EMA 9/21, ATR14, mechas, cuerpo, envolventes y rupturas. No ejecuta contratos en Deriv. La V1 conserva su historial independiente.</p>
-      <label>Mercado: <select id="v2-symbol"><option value="1HZ100V">Volatility 100 (1s)</option><option value="R_100">Volatility 100</option></select></label>
+      <label>Mercado: <select id="v2-symbol"><option value="1HZ100V">Volatility 100 (1s)</option><option value="R_100">Volatility 100</option><option value="frxEURUSD">EUR/USD (Forex)</option><option value="frxGBPUSD">GBP/USD (Forex)</option><option value="frxUSDJPY">USD/JPY (Forex)</option><option value="frxAUDUSD">AUD/USD (Forex)</option></select></label>
       <p><button id="v2-start">Iniciar V2</button> <button id="v2-stop">Detener</button></p>
       <p id="v2-status" role="status">Desconectado.</p>
+      <p id="v2-market-info">En Forex, las noticias pueden afectar al precio. Esta versión aún NO consulta noticias ni calendario económico; solo estudia velas y datos de mercado disponibles.</p>
       <p>Precio: <strong id="v2-price">—</strong> · Ticks: <strong id="v2-ticks">0</strong></p>
       <p id="v2-study">Esperando datos de velas.</p>
       <h3>Simulaciones V2 (5 ticks, sin dinero)</h3>
