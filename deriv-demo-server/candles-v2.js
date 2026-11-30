@@ -115,15 +115,30 @@
     status('Conectando a datos públicos de Deriv…');
     socket.addEventListener('open',()=>{
       if(ws!==socket)return;
-      socket.send(JSON.stringify({ticks:asset,subscribe:1,req_id:1}));
-      socket.send(JSON.stringify({ticks_history:asset,count:90,end:'latest',style:'candles',granularity:60,req_id:3}));
-      status('Datos públicos conectados. Esperando cierres de velas de 1 minuto.');
+      // No asumir que todos los pares existen o están abiertos en Deriv.
+      socket.send(JSON.stringify({active_symbols:'brief',req_id:10}));
+      status('Verificando si Deriv ofrece el mercado seleccionado…');
     });
     socket.addEventListener('message',event=>{
       if(ws!==socket)return;
       try{
         const d=JSON.parse(event.data);
         if(d.error){status('Error Deriv: '+String(d.error.message||'consulta rechazada'));stop();return;}
+        if(d.msg_type==='active_symbols'){
+          const symbols=Array.isArray(d.active_symbols)?d.active_symbols:[];
+          const supported=symbols.some(item=>item.symbol===asset && item.exchange_is_open!==0);
+          if(!supported){
+            status('Mercado no disponible o cerrado según Deriv: '+asset+'. Selecciona otro.');
+            const old=ws;ws=null;old.close();$('v2-symbol').disabled=false;$('v2-start').disabled=false;
+            return;
+          }
+          socket.send(JSON.stringify({ticks:asset,subscribe:1,req_id:1}));
+          socket.send(JSON.stringify({ticks_history:asset,count:90,end:'latest',style:'candles',granularity:60,req_id:3}));
+          $('v2-market-info').textContent=asset.startsWith('frx')?
+            'Forex: mercado sensible a noticias. El análisis técnico NO incluye todavía un calendario económico automatizado.':
+            'Índice sintético: las noticias macroeconómicas no se usan como señal.';
+          status('Mercado confirmado por Deriv. Esperando velas cerradas de 1 minuto.');
+        }
         if(d.msg_type==='tick')tick(d);
         else if(d.msg_type==='candles'){
           const ts=Math.floor(Date.now()/1000);
