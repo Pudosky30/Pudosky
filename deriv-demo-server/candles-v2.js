@@ -105,11 +105,19 @@
     const engulfUp=prev.close<prev.open && bullish && last.open<=prev.close && last.close>=prev.open;
     const engulfDown=prev.close>prev.open && bearish && last.open>=prev.close && last.close<=prev.open;
     const breakoutUp=last.close>prev.high,breakoutDown=last.close<prev.low;
-    const quality=range>0 && body/range>=0.55 && atr>0 && range>=0.45*atr && range<=2.5*atr;
-    const up=fast>slow && last.close>fast && bullish && (engulfUp||breakoutUp) && upper<=body*0.8 && quality;
-    const down=fast<slow && last.close<fast && bearish && (engulfDown||breakoutDown) && lower<=body*0.8 && quality;
+    // V2 trajectory filter: use only closed candles and a volatility-scaled
+    // 3-candle momentum check. This is experimental, not a profit guarantee.
+    const recent=bars.slice(-4,-1);
+    const recentUp=recent.filter(b=>b.close>b.open).length;
+    const recentDown=recent.filter(b=>b.close<b.open).length;
+    const momentum=atr>0?(last.close-bars.at(-4).close)/atr:0;
+    const trajectoryUp=recentUp>=2 && momentum>=0.5;
+    const trajectoryDown=recentDown>=2 && momentum<=-0.5;
+    const quality=range>0 && body/range>=0.6 && atr>0 && range>=0.45*atr && range<=2.5*atr;
+    const up=fast>slow && last.close>fast && bullish && (engulfUp||breakoutUp) && upper<=body*0.8 && trajectoryUp && quality;
+    const down=fast<slow && last.close<fast && bearish && (engulfDown||breakoutDown) && lower<=body*0.8 && trajectoryDown && quality;
     const direction=up?'ALCISTA':down?'BAJISTA':'ESPERAR';
-    const notes='EMA9 '+precision(fast)+' / EMA21 '+precision(slow)+' · ATR14 '+precision(atr)+' · cuerpo '+(range?(100*body/range).toFixed(0):0)+'% · mechas '+precision(upper)+' / '+precision(lower)+' · '+(engulfUp||engulfDown?'envolvente':breakoutUp||breakoutDown?'ruptura':'sin patron validado');
+    const notes='EMA9 '+precision(fast)+' / EMA21 '+precision(slow)+' · ATR14 '+precision(atr)+' · cuerpo '+(range?(100*body/range).toFixed(0):0)+'% · mechas '+precision(upper)+' / '+precision(lower)+' · trayecto 3 velas '+(momentum>=0?'+':'')+momentum.toFixed(2)+' ATR · '+(engulfUp||engulfDown?'envolvente':breakoutUp||breakoutDown?'ruptura':'sin patron validado');
     const patternType=engulfUp||engulfDown?'ENVOLVENTE':breakoutUp||breakoutDown?'RUPTURA':'OTRO';
     return {state:direction,patternType,ema9:fast,ema21:slow,atr14:atr,reason:quality?'Filtros '+(direction==='ESPERAR'?'no coinciden':'confirmados'):'Vela sin calidad suficiente',notes,last};
   }
@@ -129,7 +137,7 @@
       result,blocked:!!trade.blocked,patternType:trade.patternType,candleEpoch:trade.candleEpoch,ema9:trade.ema9,ema21:trade.ema21,atr14:trade.atr14,pattern:trade.pattern});
     trades=trades.slice(-MAX);
     if(!trade.blocked && (result==='FALLO'||result==='ACIERTO')){const d=daily();if(result==='FALLO')d.losses++;if(result==='ACIERTO')d.wins++;saveDaily(d)}
-    emit('exit',{blocked:!!trade.blocked,message:trade.direction+' · '+trade.symbol+' · salida '+quote+' · '+result+' · 5 ticks'});
+    emit('exit',{blocked:!!trade.blocked,price:quote,epoch:lastTick,direction:trade.direction,result,message:trade.direction+' · '+trade.symbol+' · salida '+quote+' · '+result+' · 5 ticks'});
     trade=null;save();render();
   }
   function tick(data){
@@ -146,7 +154,7 @@
         pending=null;render();return;
       }
       trade={...pending,entry:q,tick:tickNumber,time:new Date(t*1000).toISOString()};
-      emit('entry',{blocked:!!trade.blocked,message:trade.direction+' · '+trade.symbol+' · precio '+q+' · tick '+tickNumber});
+      emit('entry',{blocked:!!trade.blocked,price:q,epoch:t,direction:trade.direction,message:trade.direction+' · '+trade.symbol+' · precio '+q+' · tick '+tickNumber});
       if(!trade.blocked){const d=daily();d.entries++;saveDaily(d)}
       pending=null;render();
     } else if(pending&&t-pending.signalTime>15) {pending=null;render()}
