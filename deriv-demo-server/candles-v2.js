@@ -3,20 +3,47 @@
   'use strict';
   const $=id=>document.getElementById(id);
   const K='pudosky_v2_candles_paper_1', MAX=500;
-  const DAILY_KEY='pudosky_v2_daily_limits_v1', DAILY_MAX=5, DAILY_LOSS_STOP=2;
+  const DAILY_KEY='pudosky_v2_daily_limits_v1', DAILY_MAX=5, DAILY_LOSS_STOP=1, DAILY_WIN_GOAL=3;
   const dayKey=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Bogota',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
   function daily(){
     const day=dayKey();let value=null;
     try{value=JSON.parse(localStorage.getItem(DAILY_KEY)||'null')}catch{}
-    if(!value||value.day!==day)value={day,entries:0,losses:0};
+    if(!value||value.day!==day)value={day,entries:0,losses:0,wins:0};
+    if(!Number.isFinite(value.wins))value.wins=0;
     return value;
   }
   function saveDaily(d){try{localStorage.setItem(DAILY_KEY,JSON.stringify(d))}catch{status('Aviso: no se pudo guardar el límite diario; no utilices esta sesión para tomar decisiones con dinero')}}
-  function dailyAllowed(){const d=daily();return d.entries<DAILY_MAX&&d.losses<DAILY_LOSS_STOP;}
+  function dailyAllowed(){const d=daily();return d.entries<DAILY_MAX&&d.losses<DAILY_LOSS_STOP&&d.wins<DAILY_WIN_GOAL;}
+  function newsAllowed(){return !asset.startsWith('frx')||(news.valid && !news.blocked && Date.now()-news.updated<20*60*1000);}
+  async function refreshNews(){
+    if(!asset.startsWith('frx')){
+      news={updated:Date.now(),valid:true,blocked:false,reason:'Índice sintético: no se aplica calendario macroeconómico',events:[]};
+      $('v2-news').textContent=news.reason;return;
+    }
+    if(newsRequest)return newsRequest;
+    const market=asset;
+    newsRequest=(async()=>{
+      try{
+        const resp=await fetch('/api/economic-calendar?symbol='+encodeURIComponent(market),{cache:'no-store'});
+        const data=await resp.json();
+        if(market!==asset)return;
+        if(!resp.ok||!data.ok)throw Error(data.message||'Fuente no disponible');
+        const now=Date.now(),events=Array.isArray(data.events)?data.events:[];
+        const high=events.filter(e=>e.impact==='High' && Math.abs(Date.parse(e.date)-now)<30*60*1000);
+        news={updated:now,valid:true,blocked:high.length>0,reason:high.length?'Noticia de alto impacto cercana: '+high[0].event:'Calendario consultado: sin eventos de alto impacto en la ventana de ±30 minutos',events};
+      }catch(err){
+        if(market!==asset)return;
+        news={updated:Date.now(),valid:false,blocked:true,reason:'Sin verificación de noticias: '+err.message,events:[]};
+      }
+      $('v2-news').textContent='Filtro económico: '+news.reason+'. Cuando no hay datos fiables, las señales Forex se evalúan solo en sombra.';
+    })();
+    try{await newsRequest}finally{newsRequest=null}
+  }
   // Reglas fijas, evaluadas solo con resultados terminados antes de cada nueva señal.
   const MIN_GROUP=20, BLOCK_BELOW=0.45;
   let ws=null,asset='',lastTick=null,lastRequestedMinute=-1,lastEvaluatedCandle=-1,bootstrapped=false;
   let trades=[],pending=null,trade=null,tickNumber=0,previousCandle=null;
+  let news={updated:0,valid:false,blocked:true,reason:'Calendario sin consultar',events:[]},newsRequest=null;
   const mean=a=>a.reduce((x,y)=>x+y,0)/a.length;
   const number=x=>Number(x);
   const status=text=>{$('v2-status').textContent=text};
@@ -49,7 +76,7 @@
       $('v2-trades').appendChild(li);
     }
     const d=daily();
-    $('v2-daily').textContent='Sesión diaria (hora Colombia): '+d.entries+'/'+DAILY_MAX+' señales V2 utilizadas · '+d.losses+'/'+DAILY_LOSS_STOP+' fallos · '+(dailyAllowed()?'Modo simulación habilitado':'Límite diario alcanzado: no generar más señales V2 hoy.');
+    $('v2-daily').textContent='Sesión diaria (Colombia): '+d.entries+'/'+DAILY_MAX+' señales utilizadas · '+d.wins+'/'+DAILY_WIN_GOAL+' aciertos · '+d.losses+'/'+DAILY_LOSS_STOP+' fallos · '+(dailyAllowed()?'Se admiten nuevas pruebas':'Sesión finalizada para señales seleccionadas; continúa solo análisis en sombra.');
     $('v2-export').disabled=trades.length===0;
   }
   function ema(arr,period){
@@ -99,7 +126,7 @@
     trades.push({time:trade.time,symbol:trade.symbol,direction:trade.direction,entry:trade.entry,exit:quote,
       result,blocked:!!trade.blocked,patternType:trade.patternType,candleEpoch:trade.candleEpoch,ema9:trade.ema9,ema21:trade.ema21,atr14:trade.atr14,pattern:trade.pattern});
     trades=trades.slice(-MAX);
-    if(!trade.blocked && result==='FALLO'){const d=daily();d.losses++;saveDaily(d)}
+    if(!trade.blocked && (result==='FALLO'||result==='ACIERTO')){const d=daily();if(result==='FALLO')d.losses++;if(result==='ACIERTO')d.wins++;saveDaily(d)}
     trade=null;save();render();
   }
   function tick(data){
@@ -119,6 +146,7 @@
       pending=null;render();
     } else if(pending&&t-pending.signalTime>15) {pending=null;render()}
     const minute=Math.floor(t/60);
+    if(asset.startsWith('frx') && Date.now()-news.updated>10*60*1000)refreshNews();
     if(bootstrapped && minute>lastRequestedMinute){
       lastRequestedMinute=minute;
       ws?.send(JSON.stringify({ticks_history:asset,count:90,end:'latest',style:'candles',granularity:60,req_id:2}));
@@ -126,6 +154,9 @@
   }
   $('v2-start').addEventListener('click',()=>{
     stop();asset=$('v2-symbol').value;
+    news={updated:0,valid:false,blocked:true,reason:'Comprobando calendario…',events:[]};
+    $('v2-news').textContent=news.reason;
+    refreshNews();
     lastTick=null;lastRequestedMinute=-1;lastEvaluatedCandle=-1;tickNumber=0;bootstrapped=false;pending=null;trade=null;
     $('v2-price').textContent='—';$('v2-ticks').textContent='0';$('v2-study').textContent='Descargando velas cerradas…';
     $('v2-symbol').disabled=true;$('v2-start').disabled=true;
@@ -178,11 +209,12 @@
             const candidate={direction:assessment.state,symbol:asset,patternType:assessment.patternType};
             const decision=historyDecision(candidate);
             const allowedToday=dailyAllowed();
-            pending={...candidate,blocked:!decision.allowed||!allowedToday,candleEpoch:assessment.last.epoch,signalTime:ts,
+            const economicOk=newsAllowed();
+            pending={...candidate,blocked:!decision.allowed||!allowedToday||!economicOk,candleEpoch:assessment.last.epoch,signalTime:ts,
               ema9:assessment.ema9,ema21:assessment.ema21,atr14:assessment.atr14,pattern:assessment.notes};
             $('v2-study').textContent+=' · Histórico comparable: '+decision.count+' pruebas'+
               (decision.count>=MIN_GROUP?' · aciertos '+(decision.rate*100).toFixed(1)+'%':' · muestra insuficiente')+
-              (!allowedToday?' · LÍMITE DIARIO: solo evaluación en sombra':decision.allowed?' · señal V2 virtual':' · OMITIDA; evaluación en sombra');
+              (!economicOk?' · NOTICIAS sin verificar o alto impacto: solo sombra':!allowedToday?' · LÍMITE DIARIO: solo evaluación en sombra':decision.allowed?' · señal V2 virtual':' · OMITIDA; evaluación en sombra');
             render();
           }
         }
