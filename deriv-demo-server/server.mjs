@@ -102,6 +102,8 @@ const server = http.createServer(async (req,res)=>{
       <label>Mercado: <select id="v2-symbol"><option value="1HZ100V">Volatility 100 (1s)</option><option value="R_100">Volatility 100</option><option value="frxEURUSD">EUR/USD (Forex)</option><option value="frxGBPUSD">GBP/USD (Forex)</option><option value="frxUSDJPY">USD/JPY (Forex)</option><option value="frxAUDUSD">AUD/USD (Forex)</option></select></label>
       <p><button id="v2-start">Iniciar V2</button> <button id="v2-stop">Detener</button></p>
       <p id="v2-status" role="status">Desconectado.</p>
+      <p><label><input type="checkbox" id="v2-video-filter"> Activar filtro experimental de soportes, resistencias y rechazo de velas</label></p>
+      <p>Opcional, desactivado inicialmente: compara la última vela cerrada con máximos y mínimos de las 21 velas anteriores. Una señal solo pasa si coincide con un rebote/rechazo o ruptura de zona. No es una estrategia demostrada ni replica todas las reglas del video.</p>
       <p id="v2-market-info">En Forex, las noticias pueden afectar al precio. Esta versión aún NO consulta noticias ni calendario económico; solo estudia velas y datos de mercado disponibles.</p>
       <p>Precio: <strong id="v2-price">—</strong> · Ticks: <strong id="v2-ticks">0</strong></p>
       <h3>Gráfico de velas M1 en vivo</h3>
