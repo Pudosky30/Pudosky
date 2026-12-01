@@ -54,6 +54,34 @@ const server = http.createServer(async (req,res)=>{
   clean();
   const url = new URL(req.url || '/',BASE);
   try {
+    if (req.method === 'GET' && url.pathname === '/api/economic-calendar') {
+      const reply=(code,obj)=>{headers(res);res.writeHead(code,{'Content-Type':'application/json; charset=utf-8'});return res.end(JSON.stringify(obj));};
+      const allowed={'frxEURUSD':['EUR','USD'],'frxGBPUSD':['GBP','USD'],'frxUSDJPY':['USD','JPY'],'frxAUDUSD':['AUD','USD']};
+      const symbol=url.searchParams.get('symbol')||'';
+      if(!Object.hasOwn(allowed,symbol))return reply(400,{ok:false,message:'Par de Forex no compatible'});
+      const key=process.env.FMP_API_KEY||'';
+      if(!key)return reply(503,{ok:false,message:'Calendario sin configurar en Render: falta FMP_API_KEY. Se bloquean señales Forex seleccionadas.'});
+      const now=new Date();
+      const from=new Date(now.getTime()-24*3600*1000).toISOString().slice(0,10);
+      const to=new Date(now.getTime()+24*3600*1000).toISOString().slice(0,10);
+      const endpoint=new URL('https://financialmodelingprep.com/stable/economic-calendar');
+      endpoint.searchParams.set('from',from);
+      endpoint.searchParams.set('to',to);
+      endpoint.searchParams.set('apikey',key);
+      try{
+        const response=await fetch(endpoint,{signal:AbortSignal.timeout(10000),headers:{Accept:'application/json'}});
+        if(!response.ok)return reply(503,{ok:false,message:'Fuente del calendario no disponible (HTTP '+response.status+')'});
+        const raw=await response.json();
+        if(!Array.isArray(raw))return reply(503,{ok:false,message:'La fuente no devolvió un calendario verificable'});
+        // FMP publica marcas temporales del calendario en UTC.
+        const currencies=allowed[symbol];
+        const events=raw.filter(e=>currencies.includes(String(e.currency||'').toUpperCase()))
+          .map(e=>({date:String(e.date||'').replace(' ','T')+'Z',event:String(e.event||'').slice(0,160),
+            impact:String(e.impact||''),currency:String(e.currency||'')}))
+          .filter(e=>Number.isFinite(Date.parse(e.date)) && ['High','Medium','Low'].includes(e.impact));
+        return reply(200,{ok:true,source:'Financial Modeling Prep',symbol,events,checked_at:now.toISOString()});
+      }catch{return reply(503,{ok:false,message:'No se pudo verificar el calendario; señales Forex bloqueadas para selección'})}
+    }
     if (req.method === 'GET' && url.pathname === '/candles-v2.js') {
       headers(res);
       res.writeHead(200, {'Content-Type':'text/javascript; charset=utf-8'});
@@ -72,11 +100,12 @@ const server = http.createServer(async (req,res)=>{
       <p id="v2-study">Esperando datos de velas.</p>
       <h3>Simulaciones V2 (5 ticks, sin dinero)</h3>
       <p id="v2-stats">Sin pruebas</p><p id="v2-trade">Sin prueba abierta</p>
-      <p id="v2-daily">Límite diario: hasta cinco señales simuladas y detener tras dos fallos.</p>
+      <p id="v2-daily">Sesión diaria: máximo 5 señales virtuales, objetivo de 3 aciertos y parada después de 1 fallo. No se garantizan ganancias.</p>
+      <p id="v2-news">Calendario económico: pendiente de verificación (Forex pasa a evaluación en sombra si no hay datos fiables).</p>
       <p id="v2-learning">Filtro de resultados anteriores: esperando datos.</p>
       <p><button id="v2-export">Exportar historial CSV</button> <button id="v2-clear">Borrar historial V2</button></p>
       <ol id="v2-trades"></ol>
-      <p>V2 permite hasta 5 pruebas seleccionadas al día (hora de Colombia) y se detiene para nuevas pruebas seleccionadas después de 2 fallos; las señales adicionales pueden seguir estudiándose virtualmente en sombra. Este límite funciona en este navegador y no controla otras sesiones ni operaciones reales. V2 compara señales del mismo mercado, dirección y tipo de patrón contra resultados anteriores: con 20 pruebas de esa categoría y acierto inferior al 45%, omite la señal y sigue evaluándola en sombra sin ordenar contratos. Esta regla es experimental y no garantiza más aciertos. Solo se evalúa una prueba virtual por señal validada en vela cerrada; una señal puede terminar en ESPERAR. Las pruebas abiertas se cancelan al interrumpir datos. Se guardan hasta 500 pruebas en el navegador. La tasa de aciertos no mide rentabilidad ni considera pagos.</p>
+      <p>V2 permite hasta 5 pruebas seleccionadas al día (hora de Colombia), se detiene al llegar a 3 aciertos o después de 1 fallo; las señales adicionales pueden seguir estudiándose virtualmente en sombra. Este límite funciona en este navegador y no controla otras sesiones ni operaciones reales. V2 compara señales del mismo mercado, dirección y tipo de patrón contra resultados anteriores: con 20 pruebas de esa categoría y acierto inferior al 45%, omite la señal y sigue evaluándola en sombra sin ordenar contratos. Esta regla es experimental y no garantiza más aciertos. Solo se evalúa una prueba virtual por señal validada en vela cerrada; una señal puede terminar en ESPERAR. Las pruebas abiertas se cancelan al interrumpir datos. Se guardan hasta 500 pruebas en el navegador. La tasa de aciertos no mide rentabilidad ni considera pagos.</p>
       <script src="/candles-v2.js" defer></script>`);
     }
     if (req.method === 'GET' && url.pathname === '/market-client.js') {
