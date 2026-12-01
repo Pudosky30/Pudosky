@@ -47,6 +47,7 @@
   const mean=a=>a.reduce((x,y)=>x+y,0)/a.length;
   const number=x=>Number(x);
   const status=text=>{$('v2-status').textContent=text};
+  const emit=(kind,details={})=>window.dispatchEvent(new CustomEvent('pudosky-v2',{detail:{kind,...details}}));
   const precision=x=>Number(x).toFixed(3);
   const groupKey=t=>t.symbol+'|'+t.direction+'|'+(t.patternType||'OTRO');
   function historyDecision(candidate){
@@ -118,6 +119,7 @@
     pending=null;trade=null;
     $('v2-start').disabled=false;$('v2-symbol').disabled=false;render();
     status('Detenido. No se enviaron órdenes.');
+    emit('stop');
   }
   function finish(quote){
     if(!trade||tickNumber-trade.tick<5)return;
@@ -127,6 +129,7 @@
       result,blocked:!!trade.blocked,patternType:trade.patternType,candleEpoch:trade.candleEpoch,ema9:trade.ema9,ema21:trade.ema21,atr14:trade.atr14,pattern:trade.pattern});
     trades=trades.slice(-MAX);
     if(!trade.blocked && (result==='FALLO'||result==='ACIERTO')){const d=daily();if(result==='FALLO')d.losses++;if(result==='ACIERTO')d.wins++;saveDaily(d)}
+    emit('exit',{blocked:!!trade.blocked,message:trade.direction+' · '+trade.symbol+' · salida '+quote+' · '+result+' · 5 ticks'});
     trade=null;save();render();
   }
   function tick(data){
@@ -134,6 +137,7 @@
     if(!Number.isFinite(q)||!Number.isFinite(t)||t<=0)return;
     if(lastTick!==null && t<lastTick)return;
     lastTick=t;tickNumber++;
+    emit('tick',{quote:q,epoch:t});
     $('v2-price').textContent=String(q);
     $('v2-ticks').textContent=String(tickNumber);
     if(trade) finish(q);
@@ -142,6 +146,7 @@
         pending=null;render();return;
       }
       trade={...pending,entry:q,tick:tickNumber,time:new Date(t*1000).toISOString()};
+      emit('entry',{blocked:!!trade.blocked,message:trade.direction+' · '+trade.symbol+' · precio '+q+' · tick '+tickNumber});
       if(!trade.blocked){const d=daily();d.entries++;saveDaily(d)}
       pending=null;render();
     } else if(pending&&t-pending.signalTime>15) {pending=null;render()}
@@ -154,6 +159,7 @@
   }
   $('v2-start').addEventListener('click',()=>{
     stop();asset=$('v2-symbol').value;
+    emit('reset',{market:asset});
     news={updated:0,valid:false,blocked:true,reason:'Comprobando calendario…',events:[]};
     $('v2-news').textContent=news.reason;
     refreshNews();
@@ -197,6 +203,7 @@
         if(d.msg_type==='tick')tick(d);
         else if(d.msg_type==='candles'){
           const ts=Math.floor(Date.now()/1000);
+          emit('candles',{candles:d.candles});
           const assessment=inspect(d.candles,ts);
           if(!bootstrapped){
             bootstrapped=true;
@@ -205,6 +212,8 @@
             return;
           }
           $('v2-study').textContent='Vela 1m: '+assessment.state+' · '+assessment.reason+' · '+(assessment.notes||'');
+          if(assessment.last && assessment.last.epoch===lastEvaluatedCandle)
+            emit('analysis',{message:assessment.state+' · '+assessment.reason+' · '+(assessment.notes||'')});
           if(assessment.state!=='ESPERAR' && !trade&&!pending && assessment.last && ts-assessment.last.epoch-60<=15){
             const candidate={direction:assessment.state,symbol:asset,patternType:assessment.patternType};
             const decision=historyDecision(candidate);
@@ -215,6 +224,7 @@
             $('v2-study').textContent+=' · Histórico comparable: '+decision.count+' pruebas'+
               (decision.count>=MIN_GROUP?' · aciertos '+(decision.rate*100).toFixed(1)+'%':' · muestra insuficiente')+
               (!economicOk?' · NOTICIAS sin verificar o alto impacto: solo sombra':!allowedToday?' · LÍMITE DIARIO: solo evaluación en sombra':decision.allowed?' · señal V2 virtual':' · OMITIDA; evaluación en sombra');
+            emit('signal',{blocked:pending.blocked,message:pending.direction+' · '+pending.patternType+' · '+(pending.blocked?'Solo evaluación en sombra':'Prueba virtual autorizada por filtros')});
             render();
           }
         }
