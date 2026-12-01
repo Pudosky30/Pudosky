@@ -49,6 +49,23 @@
   const status=text=>{$('v2-status').textContent=text};
   const emit=(kind,details={})=>window.dispatchEvent(new CustomEvent('pudosky-v2',{detail:{kind,...details}}));
   const precision=x=>Number(x).toFixed(3);
+  // Experimental visual idea: historical support/resistance, confirmed only with CLOSED candles.
+  // These zones do not represent a proven trading edge.
+  function structureStudy(bars,atr){
+    const last=bars.at(-1),previous=bars.slice(-22,-1);
+    const support=Math.min(...previous.map(b=>b.low));
+    const resistance=Math.max(...previous.map(b=>b.high));
+    const tolerance=Math.max(atr*0.3,Number.EPSILON);
+    const body=Math.abs(last.close-last.open);
+    const lowerWick=Math.min(last.open,last.close)-last.low;
+    const upperWick=last.high-Math.max(last.open,last.close);
+    const bounce=last.low<=support+tolerance&&last.close>last.open&&lowerWick>=body*0.45;
+    const rejection=last.high>=resistance-tolerance&&last.close<last.open&&upperWick>=body*0.45;
+    const brokeUp=last.close>resistance+tolerance&&last.close>last.open;
+    const brokeDown=last.close<support-tolerance&&last.close<last.open;
+    const up=bounce||brokeUp,down=rejection||brokeDown;
+    return {support,resistance,up,down,pattern: bounce?'REBOTE SOPORTE':rejection?'RECHAZO RESISTENCIA':brokeUp?'RUPTURA RESISTENCIA':brokeDown?'RUPTURA SOPORTE':'SIN CONFIRMACIÓN'};
+  }
   const groupKey=t=>t.symbol+'|'+t.direction+'|'+(t.patternType||'OTRO');
   function historyDecision(candidate){
     const group=trades.filter(t=>groupKey(t)===groupKey(candidate) && (t.result==='ACIERTO'||t.result==='FALLO'));
@@ -116,10 +133,17 @@
     const quality=range>0 && body/range>=0.6 && atr>0 && range>=0.45*atr && range<=2.5*atr;
     const up=fast>slow && last.close>fast && bullish && (engulfUp||breakoutUp) && upper<=body*0.8 && trajectoryUp && quality;
     const down=fast<slow && last.close<fast && bearish && (engulfDown||breakoutDown) && lower<=body*0.8 && trajectoryDown && quality;
-    const direction=up?'ALCISTA':down?'BAJISTA':'ESPERAR';
+    const structure=structureStudy(bars,atr);
+    const videoFilter=$('v2-video-filter')?.checked===true;
+    const structureOkUp=structure.up;
+    const structureOkDown=structure.down;
+    const technicalDirection=up?'ALCISTA':down?'BAJISTA':'ESPERAR';
+    const direction=videoFilter && ((up&&!structureOkUp)||(down&&!structureOkDown))?'ESPERAR':technicalDirection;
     const notes='EMA9 '+precision(fast)+' / EMA21 '+precision(slow)+' · ATR14 '+precision(atr)+' · cuerpo '+(range?(100*body/range).toFixed(0):0)+'% · mechas '+precision(upper)+' / '+precision(lower)+' · trayecto 3 velas '+(momentum>=0?'+':'')+momentum.toFixed(2)+' ATR · '+(engulfUp||engulfDown?'envolvente':breakoutUp||breakoutDown?'ruptura':'sin patron validado');
     const patternType=engulfUp||engulfDown?'ENVOLVENTE':breakoutUp||breakoutDown?'RUPTURA':'OTRO';
-    return {state:direction,patternType,ema9:fast,ema21:slow,atr14:atr,reason:quality?'Filtros '+(direction==='ESPERAR'?'no coinciden':'confirmados'):'Vela sin calidad suficiente',notes,last};
+    const detail=' · soporte '+precision(structure.support)+' · resistencia '+precision(structure.resistance)+' · '+structure.pattern+
+      (videoFilter?' · filtro de zonas experimental ACTIVO':' · filtro de zonas experimental INACTIVO');
+    return {state:direction,patternType,ema9:fast,ema21:slow,atr14:atr,reason:quality?'Filtros '+(direction==='ESPERAR'?'no coinciden':'confirmados'):'Vela sin calidad suficiente',notes:notes+detail,last};
   }
   function stop(){
     if(ws){const x=ws;ws=null;x.close()}
