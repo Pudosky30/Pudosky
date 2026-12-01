@@ -83,6 +83,12 @@ const server = http.createServer(async (req,res)=>{
         return reply(200,{ok:true,source:'Financial Modeling Prep',symbol,events,checked_at:now.toISOString()});
       }catch{return reply(503,{ok:false,message:'No se pudo verificar el calendario; señales Forex bloqueadas para selección'})}
     }
+    if (req.method === 'GET' && url.pathname === '/v2-dashboard.js') {
+      headers(res);
+      res.writeHead(200, {'Content-Type':'text/javascript; charset=utf-8'});
+      const {readFile} = await import('node:fs/promises');
+      return res.end(await readFile(new URL('./v2-dashboard.js',import.meta.url),'utf8'));
+    }
     if (req.method === 'GET' && url.pathname === '/candles-v2.js') {
       headers(res);
       res.writeHead(200, {'Content-Type':'text/javascript; charset=utf-8'});
@@ -98,7 +104,17 @@ const server = http.createServer(async (req,res)=>{
       <p id="v2-status" role="status">Desconectado.</p>
       <p id="v2-market-info">En Forex, las noticias pueden afectar al precio. Esta versión aún NO consulta noticias ni calendario económico; solo estudia velas y datos de mercado disponibles.</p>
       <p>Precio: <strong id="v2-price">—</strong> · Ticks: <strong id="v2-ticks">0</strong></p>
+      <h3>Gráfico de velas M1 en vivo</h3>
+      <p>Velas anteriores cerradas y vela actual en formación. La línea amarilla representa la última cotización. El gráfico muestra datos públicos recibidos de Deriv.</p>
+      <div style="background:#111d2e;border:1px solid #34536b;border-radius:10px;padding:8px;">
+        <canvas id="v2-chart" width="600" height="330" style="display:block;width:100%;height:330px;"></canvas>
+      </div>
+      <p id="v2-chart-legend" style="font-size:13px;color:#b9c9d7">Esperando velas…</p>
       <p id="v2-study">Esperando datos de velas.</p>
+      <h3>Actividad del bot: señales, entradas y cierres</h3>
+      <p><strong>Solo simulaciones. Ninguna compra o venta ejecutada en Deriv.</strong></p>
+      <p id="v2-action" role="status">Sin actividad</p>
+      <ol id="v2-activity" style="font-size:13px;max-height:300px;overflow:auto;"></ol>
       <h3>Simulaciones V2 (5 ticks, sin dinero)</h3>
       <p id="v2-stats">Sin pruebas</p><p id="v2-trade">Sin prueba abierta</p>
       <p id="v2-daily">Sesión diaria: máximo 5 señales virtuales, objetivo de 3 aciertos y parada después de 1 fallo. No se garantizan ganancias.</p>
@@ -107,6 +123,7 @@ const server = http.createServer(async (req,res)=>{
       <p><button id="v2-export">Exportar historial CSV</button> <button id="v2-clear">Borrar historial V2</button></p>
       <ol id="v2-trades"></ol>
       <p>V2 permite hasta 5 pruebas seleccionadas al día (hora de Colombia), se detiene al llegar a 3 aciertos o después de 1 fallo; las señales adicionales pueden seguir estudiándose virtualmente en sombra. Este límite funciona en este navegador y no controla otras sesiones ni operaciones reales. V2 compara señales del mismo mercado, dirección y tipo de patrón contra resultados anteriores: con 20 pruebas de esa categoría y acierto inferior al 45%, omite la señal y sigue evaluándola en sombra sin ordenar contratos. Esta regla es experimental y no garantiza más aciertos. Solo se evalúa una prueba virtual por señal validada en vela cerrada; una señal puede terminar en ESPERAR. Las pruebas abiertas se cancelan al interrumpir datos. Se guardan hasta 500 pruebas en el navegador. La tasa de aciertos no mide rentabilidad ni considera pagos.</p>
+      <script src="/v2-dashboard.js" defer></script>
       <script src="/candles-v2.js" defer></script>`);
     }
     if (req.method === 'GET' && url.pathname === '/market-client.js') {
