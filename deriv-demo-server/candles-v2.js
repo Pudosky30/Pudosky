@@ -251,7 +251,6 @@
           $('v2-market-info').textContent=asset.startsWith('frx')?
             'Forex: mercado sensible a noticias. El análisis técnico NO incluye todavía un calendario económico automatizado.':
             'Índice sintético: las noticias macroeconómicas no se usan como señal.';
-          retryCount=0;
           status('Mercado confirmado por Deriv. Esperando velas cerradas de 1 minuto.');
         }
         if(d.msg_type==='tick')tick(d);
