@@ -6,7 +6,7 @@
   const canvas=$('v2-chart'), ctx=canvas?.getContext('2d');
   if(!ctx)return;
   const feed=$('v2-activity'),lastAction=$('v2-action'),legend=$('v2-chart-legend');
-  let candles=[],current=null,market='',lastPrice=null,events=[];
+  let candles=[],current=null,market='',lastPrice=null,events=[],markers=[];
   const fmt=x=>Number(x).toLocaleString('es-CO',{maximumFractionDigits:5});
   const time=epoch=>new Date(epoch*1000).toLocaleTimeString('es-CO',{hour:'2-digit',minute:'2-digit',hour12:false,timeZone:'America/Bogota'});
   function push(type,message){
@@ -57,12 +57,33 @@
         ctx.fillStyle='#b9c9d7';ctx.fillText(time(b.epoch),Math.max(4,x-17),height-10);
       }
     });
+    // Markers use the recorded quote and epoch of each actual simulation event.
+    // They are not real Deriv contract fills.
+    for(const marker of markers){
+      const index=bars.findIndex(b=>b.epoch===Math.floor(marker.epoch/60)*60);
+      if(index<0 || marker.price<min || marker.price>max)continue;
+      const mx=padL+(index+0.5)*step,my=y(marker.price);
+      const isEntry=marker.type==='entry';
+      const colour=isEntry?(marker.direction==='ALCISTA'?'#42e8a0':'#ff8b8b'):(marker.result==='ACIERTO'?'#42e8a0':marker.result==='FALLO'?'#ff8b8b':'#f0c96a');
+      ctx.fillStyle=colour;ctx.strokeStyle='#0d1420';ctx.lineWidth=1.5;
+      ctx.beginPath();
+      if(isEntry){
+        const up=marker.direction==='ALCISTA',sign=up?-1:1;
+        ctx.moveTo(mx,my);ctx.lineTo(mx-6,my+sign*11);ctx.lineTo(mx+6,my+sign*11);
+      }else{
+        ctx.arc(mx,my,5,0,Math.PI*2);
+      }
+      ctx.closePath();ctx.fill();ctx.stroke();
+      ctx.fillStyle=colour;ctx.font='bold 10px system-ui';
+      const lbl=isEntry?'E':marker.result==='ACIERTO'?'✓':marker.result==='FALLO'?'×':'=';
+      ctx.fillText(lbl,Math.min(width-padR-13,mx+7),Math.max(12,Math.min(height-bottom-3,my-9)));
+    }
     if(lastPrice!==null && lastPrice>=min && lastPrice<=max){
       ctx.strokeStyle='#f0c96a';ctx.setLineDash([4,3]);ctx.beginPath();
       ctx.moveTo(padL,y(lastPrice));ctx.lineTo(width-padR,y(lastPrice));ctx.stroke();ctx.setLineDash([]);
       ctx.fillStyle='#f0c96a';ctx.fillText(fmt(lastPrice),width-padR+11,y(lastPrice)-5);
     }
-    legend.textContent='Mercado '+market+' · '+candles.length+' velas cerradas recibidas · vela actual '+(current?'en formación':'pendiente')+' · Datos públicos Deriv, sin órdenes.';
+    legend.textContent='Mercado '+market+' · '+candles.length+' velas cerradas · '+markers.length+' marcas de simulación · E = entrada virtual; ✓ = acierto; × = fallo; = = empate. Triángulo verde alcista y rojo bajista. Datos Deriv; ninguna orden ejecutada.';
   }
   function replaceCandles(payload){
     const epochNow=Math.floor(Date.now()/1000);
@@ -91,13 +112,25 @@
   }
   window.addEventListener('pudosky-v2',e=>{
     const d=e.detail||{};
-    if(d.kind==='reset'){market=d.market||'';candles=[];current=null;lastPrice=null;events=[];feed.replaceChildren();push('SESIÓN','Conectando datos; operaciones reales deshabilitadas');paint();}
+    if(d.kind==='reset'){market=d.market||'';candles=[];current=null;lastPrice=null;events=[];markers=[];feed.replaceChildren();push('SESIÓN','Conectando datos; operaciones reales deshabilitadas');paint();}
     if(d.kind==='candles')replaceCandles(d.candles);
     if(d.kind==='tick')onQuote(d.quote,d.epoch);
     if(d.kind==='analysis')push('VELA M1',d.message||'Evaluación recibida');
     if(d.kind==='signal')push(d.blocked?'DESCARTADA':'SEÑAL',d.message||'Señal calculada');
-    if(d.kind==='entry')push(d.blocked?'ENTRADA SOMBRA':'ENTRADA SIMULADA',d.message||'Entrada virtual');
-    if(d.kind==='exit')push(d.blocked?'CIERRE SOMBRA':'CIERRE SIMULADO',d.message||'Salida virtual');
+    if(d.kind==='entry'){
+      if(Number.isFinite(d.price)&&Number.isFinite(d.epoch)){
+        markers.push({type:'entry',price:d.price,epoch:d.epoch,direction:d.direction,blocked:!!d.blocked});
+        markers=markers.slice(-100);paint();
+      }
+      push(d.blocked?'ENTRADA SOMBRA':'ENTRADA SIMULADA',d.message||'Entrada virtual');
+    }
+    if(d.kind==='exit'){
+      if(Number.isFinite(d.price)&&Number.isFinite(d.epoch)){
+        markers.push({type:'exit',price:d.price,epoch:d.epoch,result:d.result,blocked:!!d.blocked});
+        markers=markers.slice(-100);paint();
+      }
+      push(d.blocked?'CIERRE SOMBRA':'CIERRE SIMULADO',d.message||'Salida virtual');
+    }
     if(d.kind==='stop')push('DETENIDO','No se ejecutaron compras ni ventas en Deriv');
   });
   window.addEventListener('resize',paint);paint();
