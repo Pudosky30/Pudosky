@@ -18,7 +18,7 @@ function headers(res) {
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('Content-Security-Policy',"default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; connect-src wss://api.derivws.com; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
+  res.setHeader('Content-Security-Policy',"default-src 'none'; style-src 'unsafe-inline'; script-src 'self'; connect-src 'self' wss://api.derivws.com; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
 }
 function html(res, status, body) {
   headers(res);
@@ -74,6 +74,7 @@ const server = http.createServer(async (req,res)=>{
         const raw=await response.json();
         if(!Array.isArray(raw))return reply(503,{ok:false,message:'La fuente no devolvió un calendario verificable'});
         // FMP publica marcas temporales del calendario en UTC.
+        if(!raw.length)return reply(503,{ok:false,message:'El proveedor no entregó eventos; no puede validarse la ausencia de noticias de impacto'});
         const currencies=allowed[symbol];
         const events=raw.filter(e=>currencies.includes(String(e.currency||'').toUpperCase()))
           .map(e=>({date:String(e.date||'').replace(' ','T')+'Z',event:String(e.event||'').slice(0,160),
