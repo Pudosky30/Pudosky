@@ -174,6 +174,8 @@
     if(!Number.isFinite(q)||!Number.isFinite(t)||t<=0)return;
     if(lastTick!==null && t<lastTick)return;
     lastTick=t;tickNumber++;
+    // A verified fresh price proves the recovered connection is healthy.
+    if(retryCount>0){retryCount=0;status('Conexión recuperada; recibiendo cotizaciones nuevas. Las pruebas incompletas anteriores se descartaron.');}
     emit('tick',{quote:q,epoch:t});
     $('v2-price').textContent=String(q);
     $('v2-ticks').textContent=String(tickNumber);
