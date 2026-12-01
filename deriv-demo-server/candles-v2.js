@@ -42,6 +42,8 @@
   // Reglas fijas, evaluadas solo con resultados terminados antes de cada nueva señal.
   const MIN_GROUP=20, BLOCK_BELOW=0.45;
   let ws=null,asset='',lastTick=null,lastRequestedMinute=-1,lastEvaluatedCandle=-1,bootstrapped=false;
+  let requestedStop=true,retryCount=0,retryTimer=null,lastReceivedAt=0,watchdog=null;
+  const MAX_RETRIES=5;
   let trades=[],pending=null,trade=null,tickNumber=0,previousCandle=null;
   let news={updated:0,valid:false,blocked:true,reason:'Calendario sin consultar',events:[]},newsRequest=null;
   const mean=a=>a.reduce((x,y)=>x+y,0)/a.length;
@@ -146,6 +148,9 @@
     return {state:direction,patternType,ema9:fast,ema21:slow,atr14:atr,reason:quality?'Filtros '+(direction==='ESPERAR'?'no coinciden':'confirmados'):'Vela sin calidad suficiente',notes:notes+detail,last};
   }
   function stop(){
+    requestedStop=true;
+    if(retryTimer){clearTimeout(retryTimer);retryTimer=null}
+    if(watchdog){clearInterval(watchdog);watchdog=null}
     if(ws){const x=ws;ws=null;x.close()}
     // Cerrar sin cotizacion final no equivale a pérdida: cancelar.
     pending=null;trade=null;
@@ -189,8 +194,14 @@
       ws?.send(JSON.stringify({ticks_history:asset,count:90,end:'latest',style:'candles',granularity:60,req_id:2}));
     }
   }
-  $('v2-start').addEventListener('click',()=>{
-    stop();asset=$('v2-symbol').value;
+  function connect(recover=false){
+    if(!recover){stop();retryCount=0;asset=$('v2-symbol').value;}
+    else{
+      if(ws){const prior=ws;ws=null;prior.close();}
+      pending=null;trade=null;render();
+    }
+    requestedStop=false;
+    if(recover)status('Recuperando datos públicos de '+asset+'; canceladas las pruebas incompletas.');
     emit('reset',{market:asset});
     news={updated:0,valid:false,blocked:true,reason:'Comprobando calendario…',events:[]};
     $('v2-news').textContent=news.reason;
@@ -199,7 +210,16 @@
     $('v2-price').textContent='—';$('v2-ticks').textContent='0';$('v2-study').textContent='Descargando velas cerradas…';
     $('v2-symbol').disabled=true;$('v2-start').disabled=true;
     const socket=new WebSocket('wss://api.derivws.com/trading/v1/options/ws/public');ws=socket;
-    status('Conectando a datos públicos de Deriv…');
+    lastReceivedAt=Date.now();
+    if(watchdog)clearInterval(watchdog);
+    watchdog=setInterval(()=>{
+      if(ws!==socket || requestedStop)return;
+      if(Date.now()-lastReceivedAt>45000){
+        status('Sin cotizaciones durante 45 segundos: reiniciando canal de mercado.');
+        socket.close();
+      }
+    },10000);
+    if(!recover)status('Conectando a datos públicos de Deriv…');
     socket.addEventListener('open',()=>{
       if(ws!==socket)return;
       // No asumir que todos los pares existen o están abiertos en Deriv.
@@ -208,21 +228,22 @@
     });
     socket.addEventListener('message',event=>{
       if(ws!==socket)return;
+      lastReceivedAt=Date.now();
       try{
         const d=JSON.parse(event.data);
-        if(d.error){status('Error Deriv: '+String(d.error.message||'consulta rechazada'));stop();return;}
+        if(d.error){const reason='Deriv respondió: '+String(d.error.message||'consulta rechazada');status(reason);socket.close();return;}
         if(d.msg_type==='active_symbols'){
           const symbols=Array.isArray(d.active_symbols)?d.active_symbols:[];
           // The current Deriv API uses underlying_symbol, not symbol.
           const market=symbols.find(item=>item.underlying_symbol===asset || item.symbol===asset);
           if(!market){
             status('Deriv no incluyó '+asset+' en la lista de mercados disponibles para esta conexión. Prueba otro instrumento.');
-            const old=ws;ws=null;old.close();$('v2-symbol').disabled=false;$('v2-start').disabled=false;
+            const old=ws;ws=null;old.close();$('v2-symbol').disabled=false;$('v2-start').disabled=false;requestedStop=true;if(watchdog){clearInterval(watchdog);watchdog=null}
             return;
           }
           if(Number(market.exchange_is_open)===0 || Number(market.is_trading_suspended)===1){
             status('El mercado '+asset+' aparece cerrado o suspendido en Deriv. Intenta de nuevo cuando esté abierto.');
-            const old=ws;ws=null;old.close();$('v2-symbol').disabled=false;$('v2-start').disabled=false;
+            const old=ws;ws=null;old.close();$('v2-symbol').disabled=false;$('v2-start').disabled=false;requestedStop=true;if(watchdog){clearInterval(watchdog);watchdog=null}
             return;
           }
           socket.send(JSON.stringify({ticks:asset,subscribe:1,req_id:1}));
@@ -230,6 +251,7 @@
           $('v2-market-info').textContent=asset.startsWith('frx')?
             'Forex: mercado sensible a noticias. El análisis técnico NO incluye todavía un calendario económico automatizado.':
             'Índice sintético: las noticias macroeconómicas no se usan como señal.';
+          retryCount=0;
           status('Mercado confirmado por Deriv. Esperando velas cerradas de 1 minuto.');
         }
         if(d.msg_type==='tick')tick(d);
@@ -262,9 +284,25 @@
         }
       }catch(e){status('Error de evaluación: '+e.message);}
     });
-    socket.addEventListener('close',()=>{if(ws===socket)stop()});
-    socket.addEventListener('error',()=>{if(ws===socket)status('Conexión de datos interrumpida')});
-  });
+    socket.addEventListener('close',event=>{
+      if(ws!==socket)return;
+      ws=null;pending=null;trade=null;render();
+      if(watchdog){clearInterval(watchdog);watchdog=null}
+      if(requestedStop)return;
+      if(retryCount>=MAX_RETRIES){
+        requestedStop=true;$('v2-start').disabled=false;$('v2-symbol').disabled=false;
+        status('Conexión cerrada (código '+event.code+'). Sin señal nueva. Recuperación automática agotada; pulsa Iniciar V2 para reintentar.');
+        emit('stop');return;
+      }
+      retryCount++;
+      const delay=Math.min(30000,2000*Math.pow(2,retryCount-1));
+      status('Conexión interrumpida (código '+event.code+'). Reconectando '+retryCount+'/'+MAX_RETRIES+'; no se contarán pruebas incompletas.');
+      emit('analysis',{message:'Datos interrumpidos. Se cancela la prueba incompleta; reintento '+retryCount+'/'+MAX_RETRIES});
+      retryTimer=setTimeout(()=>{retryTimer=null;if(!requestedStop)connect(true)},delay);
+    });
+    socket.addEventListener('error',()=>{if(ws===socket)status('Error de conexión a Deriv; esperando reconexión segura.')});
+  }
+  $('v2-start').addEventListener('click',()=>connect(false));
   $('v2-stop').addEventListener('click',stop);
   $('v2-clear').addEventListener('click',()=>{if(confirm('¿Borrar solo el historial de V2 en este navegador?')){trades=[];save();render()}});
   $('v2-export').addEventListener('click',()=>{
