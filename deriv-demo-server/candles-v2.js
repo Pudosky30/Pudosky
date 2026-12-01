@@ -3,6 +3,16 @@
   'use strict';
   const $=id=>document.getElementById(id);
   const K='pudosky_v2_candles_paper_1', MAX=500;
+  const DAILY_KEY='pudosky_v2_daily_limits_v1', DAILY_MAX=5, DAILY_LOSS_STOP=2;
+  const dayKey=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Bogota',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+  function daily(){
+    const day=dayKey();let value=null;
+    try{value=JSON.parse(localStorage.getItem(DAILY_KEY)||'null')}catch{}
+    if(!value||value.day!==day)value={day,entries:0,losses:0};
+    return value;
+  }
+  function saveDaily(d){try{localStorage.setItem(DAILY_KEY,JSON.stringify(d))}catch{status('Aviso: no se pudo guardar el límite diario; no utilices esta sesión para tomar decisiones con dinero')}}
+  function dailyAllowed(){const d=daily();return d.entries<DAILY_MAX&&d.losses<DAILY_LOSS_STOP;}
   // Reglas fijas, evaluadas solo con resultados terminados antes de cada nueva señal.
   const MIN_GROUP=20, BLOCK_BELOW=0.45;
   let ws=null,asset='',lastTick=null,lastRequestedMinute=-1,lastEvaluatedCandle=-1,bootstrapped=false;
@@ -38,6 +48,8 @@
       li.textContent=t.time+' · '+(t.blocked?'OMITIDA (sombra)':'V2')+' · '+t.symbol+' · '+t.direction+' · '+(t.patternType||'sin etiqueta')+' · entrada '+t.entry+' · salida '+t.exit+' · '+t.result+' · 5 ticks';
       $('v2-trades').appendChild(li);
     }
+    const d=daily();
+    $('v2-daily').textContent='Sesión diaria (hora Colombia): '+d.entries+'/'+DAILY_MAX+' señales V2 utilizadas · '+d.losses+'/'+DAILY_LOSS_STOP+' fallos · '+(dailyAllowed()?'Modo simulación habilitado':'Límite diario alcanzado: no generar más señales V2 hoy.');
     $('v2-export').disabled=trades.length===0;
   }
   function ema(arr,period){
@@ -86,7 +98,9 @@
     const result=movement===0?'EMPATE':correct?'ACIERTO':'FALLO';
     trades.push({time:trade.time,symbol:trade.symbol,direction:trade.direction,entry:trade.entry,exit:quote,
       result,blocked:!!trade.blocked,patternType:trade.patternType,candleEpoch:trade.candleEpoch,ema9:trade.ema9,ema21:trade.ema21,atr14:trade.atr14,pattern:trade.pattern});
-    trades=trades.slice(-MAX);trade=null;save();render();
+    trades=trades.slice(-MAX);
+    if(!trade.blocked && result==='FALLO'){const d=daily();d.losses++;saveDaily(d)}
+    trade=null;save();render();
   }
   function tick(data){
     const q=number(data?.tick?.quote),t=number(data?.tick?.epoch);
@@ -97,7 +111,11 @@
     $('v2-ticks').textContent=String(tickNumber);
     if(trade) finish(q);
     else if(pending&&t>pending.signalTime&&t-pending.signalTime<=15) {
+      if(!pending.blocked&&!dailyAllowed()){
+        pending=null;render();return;
+      }
       trade={...pending,entry:q,tick:tickNumber,time:new Date(t*1000).toISOString()};
+      if(!trade.blocked){const d=daily();d.entries++;saveDaily(d)}
       pending=null;render();
     } else if(pending&&t-pending.signalTime>15) {pending=null;render()}
     const minute=Math.floor(t/60);
@@ -159,11 +177,12 @@
           if(assessment.state!=='ESPERAR' && !trade&&!pending && assessment.last && ts-assessment.last.epoch-60<=15){
             const candidate={direction:assessment.state,symbol:asset,patternType:assessment.patternType};
             const decision=historyDecision(candidate);
-            pending={...candidate,blocked:!decision.allowed,candleEpoch:assessment.last.epoch,signalTime:ts,
+            const allowedToday=dailyAllowed();
+            pending={...candidate,blocked:!decision.allowed||!allowedToday,candleEpoch:assessment.last.epoch,signalTime:ts,
               ema9:assessment.ema9,ema21:assessment.ema21,atr14:assessment.atr14,pattern:assessment.notes};
             $('v2-study').textContent+=' · Histórico comparable: '+decision.count+' pruebas'+
               (decision.count>=MIN_GROUP?' · aciertos '+(decision.rate*100).toFixed(1)+'%':' · muestra insuficiente')+
-              (decision.allowed?' · señal V2 virtual':' · OMITIDA; evaluación en sombra');
+              (!allowedToday?' · LÍMITE DIARIO: solo evaluación en sombra':decision.allowed?' · señal V2 virtual':' · OMITIDA; evaluación en sombra');
             render();
           }
         }
